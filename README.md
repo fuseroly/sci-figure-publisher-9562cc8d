@@ -1,0 +1,113 @@
+# sci-figure-publisher
+
+科研数据可视化发表级流水线 Skill —— 把科研数据表做成可投稿图件, 并让图上每个视觉元素都能回到源数据、让他人可重跑。
+
+本仓库是 Agentic Science Playground 题目 **「科研数据可视化」(challenge-9562cc8d)** 的参赛作品（v4.1.0）。
+入口: [SKILL.md](SKILL.md); 作品说明: [SUBMISSION.md](SUBMISSION.md); 文档: [docs/](docs/)。
+
+## 一条命令完成全链
+
+```bash
+python3 -B scripts/pipeline.py run \
+  --input /input --task /input/task.md --work /app/work --out /app/output
+```
+
+冻结输入 → 数据字典适配与声明式清洗(行级血缘) → 统计 → 图型路由(带拒绝理由)
+→ matplotlib 绘图(含面板编号 panel) → PDF(字体嵌入)/600dpi PNG/可编辑 SVG 三格式导出
+→ **自动**独立纯 Python 数值复核(figure_checks.json) → **自动**渲染与色板审计(audit.json)
+→ result.json 动态回填 output_contract → 复现证据。
+
+## v4.1.0 变更要点
+
+- 数据装载大幅增强：CSV/TSV/TXT/DAT(编码/分隔符/无表头/重复列名容错)、JSON/JSONL、SQLite(只读 URI + `PRAGMA query_only=ON`, 多表按最大用户表/table hint, 跳过 meta 字典辅表)、旧式 `.xls`/`.xlsx` 可选读取；无显式 dataset 时自动发现；不可读候选自动回退到同目录可读 CSV/TSV/SQLite/JSON 并记录 `load_attempts`。
+- `task.md` 的 ```sql``` 只读 SELECT/WITH 自动执行并写入 `source_info.query`; 查询失败回退整表并记录 `uncertainty`/`query_error`; 任务含 SQL 时优先选择 SQLite。
+- 自然语言工单：`scripts/workorder.py` 代替弱建议器，按子句解析多意图(比较/相关/热图/趋势/分布/构成/计数)、按出现顺序解析列名、支持离散数值 Age 作为分组因子、误差线口径默认假设记录、显著性检测与分组拟合；`run` 在缺 `figure_requests` 时自动调用并写 `workorder_assumptions`。
+- `output_contract` 动态映射增强：支持 JSON-schema `properties`/`required`/`$defs`、list/fields 形态；按关键词把 `figure`/`figure_N`/`caption`/`code`/`report`/`stats`/`summary`/`status`/`sources`/`uncertainty`/`query`/`verification`/`data_quality`/`change_records`/`data_dictionary`/`anomalies` 等映射到真实文件/对象；`status` 为 string 契约时写字符串并保留 `status_detail`；未知键生成真实说明文件；`task.md` 点名文件名兑现。
+- 交付物扩展：`cleaned_data.tsv|csv`、`source_data.tsv`、`captions.md`/`caption.txt`/`figure_N_caption.txt`/`figure_caption.md`、`report.md`/`quality_report.md`、`data_dictionary.md|json`、`change_records.json`、`stats.json`、`rules.json`、`evidence_map.json`、`code/` 实际脚本快照与 `plot.py`、`figure_main.{pdf,png,svg}` 首图别名。
+- 质量与标注：Tukey 1.5×IQR 离群报告与疑似哨兵值报告(只报告不改写)、重复行保持默认保留、数值列小整数编码分组保持源拼写、比较图 x 轴每组标 `n`、显式误差线图内标注口径、热图每图独立 venue 副本(不污染后续图)、行级血缘按实际绘图所需列 complete-case、修复 `result.json`/`run_plan.json` 复现比对路径归一。
+
+## v4.0.0 变更要点
+
+- 形状×purpose 矩阵补齐：`_shape_fallback_chart` 对分类×分类等错位形状统一降级 `sorted_horizontal_bar`（`render_count` 在 x 连续、y 非连续时改对 y 计数）
+- `distribution.when` 改为 `x 连续 or (x 缺失 and y 连续)`，修 x 分类/日期 + y 连续时 `float()` 报错
+- 请求列不存在 → 该图 `status=error` + `status.unmet`；`figure_requests` 为空 → `status.unmet`
+- 新增 `scripts/test_shape_matrix.py`（7 purpose × 6 shape = 42 组合 + 缺列 + 空请求），`test_pipeline.py` 末尾自动运行
+- `expected_output/` 重新生成为 v4.0.0
+
+## v3.0.0 变更要点
+
+- 修复路由冲突时 `fallback_*` 无渲染器：purpose 与数据形状矛盾时按实际形状降级（trend×分类 x → `comparison_auto`、comparison×连续 x → `scatter_with_fit` 等），`route_ok=false` 且冲突写入 `route_notes` 与 `status.unmet`
+- 致命异常兜底：`main()` 捕获异常并写最小 `result.json`（case_id + 契约键 + `error` + status.unmet），不伪造图件/统计
+- 新增 `examples/coverage/`（case_trend / case_composition / case_route_conflict），`test_pipeline.py` 默认并入并断言降级行为
+- 数据装载失败信息可读化（不再 `TypeError`）；`expected_output/` 重新生成为 v3.0.0
+
+## v2.0.0 变更要点
+
+- `run` 同一次调用自动执行 `verify_figures.py` 与 `audit_outputs.py`，并写 `result.json.evidence_map.qa`
+- 渲染 `panel` 面板编号（写入 `figure_N_spec.json` 与 `result.json.figures[].panel`）
+- `normalize_case` / `remap_request_columns`: 字段别名/大小写/类型形态容错；列名空白/大小写对齐（不改写带尾随空格的合法列名），改写记入 `run_plan.schema_normalization_notes`
+- 新增 `docs/`（OUTPUT_SCHEMA / MAINTENANCE / RUBRIC / LOCAL_COMPARISON）
+- 新增 `scripts/baseline_naive.py` + `scripts/compare_with_naive.py`（本地代理对照）与 `examples/min_example/expected_output/`
+- 新增 `scripts/test_schema_aliases.py`；`scripts/test_pipeline.py` 增加自动 QA 与 panel 断言
+- SKILL.md 开头加「快速路径 (Quick path)」
+
+## 目录结构
+
+```
+SKILL.md                     # Skill 执行手册(快速路径/输入契约/行为契约/异常矩阵/自查)
+SUBMISSION.md                # 好任务 / 好作品 / 好效果
+docs/
+  OUTPUT_SCHEMA.md           # 输出文件与字段字典
+  MAINTENANCE.md             # 版本/依赖最低版本/字体清单/维护方式
+  RUBRIC.md                  # 16 项评分表 → 证据位置索引
+  LOCAL_COMPARISON.md        # 本地代理对照(baseline_naive vs 本 Skill, 12 项指标)
+scripts/
+  pipeline.py                # 主流水线(确定性, 纯 Python + matplotlib, 不依赖 R)
+  workorder.py               # 自然语言 -> 多意图图单的确定性建议器(可从任务文本/列名/字典解析)
+  verify_figures.py          # 独立复核: 纯 Python 重算统计量与渲染值比对(不 import numpy)
+  audit_outputs.py           # PNG 边距/空白、色板 CIE L*/Machado CVD 审计
+  suggest_workorder.py       # 缺 figure_requests 时的确定性建议器(假设逐条记录)
+  baseline_naive.py          # 本地对照用「最简默认写法」出图(100dpi PNG, 无图注/统计/QA)
+  compare_with_naive.py      # 本地代理对照: 跑两套并清点 12 项要素指标
+  test_pipeline.py           # 端到端回归(含两次全链运行哈希对照)
+  test_schema_aliases.py     # schema 别名/类型归一单测
+  test_shape_matrix.py       # 形状×purpose 矩阵(42 组合)+缺列+空请求回归
+rules/
+  chart_routing.json         # 图型路由与拒绝理由
+  encoding_rules.json        # 视觉编码、基线、对数轴、可读性防御
+  venue_specs.json           # 期刊栏宽/字号/DPI/字体嵌入规格
+  palettes.json              # Okabe-Ito 色板与灰度/色觉审计参数
+examples/min_example/        # 合成最小示例(明确标注非正式案例)
+  input/                     #   case.json + task.md (24 行合成数据)
+  expected_output/           #   示意输出(示例, 路径已令牌化)
+examples/coverage/           # 合成覆盖用例(case_trend / case_composition / case_route_conflict)
+```
+
+## 图型覆盖
+
+组间比较(小提琴/箱线/均值柱+误差线+原始点, 按样本量自适应)、散点+OLS+置信带(总体/分组拟合)、
+成对 Pearson 相关热图(发散色阶固定 [-1,1])、趋势线、分布(直方图+KDE)、构成(堆叠柱)、分类计数(排序横条)。
+显著性标记只透传任务结果或渲染实际执行的检验(Levene→ANOVA+Tukey HSD / Kruskal-Wallis+Dunn-Bonferroni)并注明方法, 绝不凭空画星号。
+
+## 自测证据(与平台正式案例无关)
+
+v4.1.0 新增本地验证(详见 SUBMISSION.md): 真实 UCI Iris bezdek 150 行与真实 UCI Wine 178 行 SQLite(双表 + task.md SQL)自然语言端到端全部 `complete`、verify/audit 全 PASS、参考 Iris 复跑 42/42 文件哈希一致; UCI 风格 Concrete 1030 行(含 `NA`、Age 分组、紧凑字典、自然语言双意图)验证通过并输出 `figure_main.png`; 实际 UCI 旧式 `.xls` 无 xlrd 时按 `load_attempts` 回退同目录 SQLite 成功。以下为 v4.0.0 及之前的基础自测证据(代码仍保留并回归):
+
+3 个 UCI 数据集(Concrete 1030 / Iris 150 / Wine 178, CSV 与 SQLite 装载)、3 个合成压力案例
+(中文列名、缺失、重复行、n=1 组、零方差列、10 类别、显著性透传、最小示例)与 3 个覆盖用例
+(`examples/coverage/`: trend / composition / 路由冲突降级)在本地全链运行:
+全部 `complete`，独立数值复核与渲染审计全 PASS，第二次全链运行文件哈希一致(iris 38/38、最小示例 22/22、coverage 14/14、14/14、22/22)。
+致命异常兜底实测: 数据文件缺失 / 空输入目录仍写出最小 `result.json`(case_id + 契约键 + error)。
+形状矩阵(`scripts/test_shape_matrix.py`, 合成): 7 purpose × 6 shape = 42 组合全部 delivered(verify/audit PASS); 扩展 20 个形状组合亦 20/20 delivered; 缺列→error+unmet; 空请求→unmet。
+本地代理对照(`docs/LOCAL_COMPARISON.md`): 同一输入下 baseline_naive 2 文件 / 100dpi PNG / 0 图注,
+本 Skill 22 文件 / 600dpi / 2 图注 / 2 panel / 数值复核 ✔ / 审计 ✔ / 复现 22/22。
+
+## 依赖与适用边界
+
+依赖: Python ≥3.8, numpy ≥1.22, matplotlib ≥3.5 (必需); pandas ≥1.4, scipy ≥1.8 (推荐, 缺失时如实降级并记录)。
+适用: 科研数据的比较/相关/趋势/分布/构成/计数与相关热图任务, 期刊单栏/双栏规格导出。
+不适用: 实验设计、统计方法创新、图像后期美化、交互式仪表盘。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。
